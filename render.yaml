@@ -1,0 +1,17 @@
+services:
+  - type: worker
+    name: qoshiq-top-bot
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    envVars:
+      - key: BOT_TOKEN
+        sync: false
+      - key: AUDD_API_TOKEN
+        sync: false
+      - key: ADMIN_IDS
+        sync: false
+      - key: DATABASE_PATH
+        value: /tmp/bot.db
+      - key: MAX_AUDIO_MB
+        value: "15"

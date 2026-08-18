@@ -1,0 +1,9 @@
+services:
+  qoshiqtopbot:
+    build: .
+    container_name: qoshiqtopbot
+    restart: unless-stopped
+    env_file:
+      - .env
+    volumes:
+      - ./data:/app/data
