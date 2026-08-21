@@ -4,6 +4,7 @@ import logging
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
+from aiogram.types import BotCommand
 
 from .config import Settings
 from .db import Database
@@ -23,6 +24,15 @@ async def main() -> None:
     bot = Bot(
         token=settings.bot_token,
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
+    )
+
+    await bot.set_my_commands(
+        [
+            BotCommand(command="start", description="Botni boshlash"),
+            BotCommand(command="help", description="Yordam"),
+            BotCommand(command="stats", description="Statistika"),
+            BotCommand(command="export_week", description="Oxirgi 7 kunlik qidiruvlar"),
+        ]
     )
 
     dp = Dispatcher()
