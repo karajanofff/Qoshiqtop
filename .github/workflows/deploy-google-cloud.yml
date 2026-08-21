@@ -1,0 +1,49 @@
+name: Deploy to Google Cloud VM
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    name: Deploy bot
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Deploy over SSH
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.GCP_HOST }}
+          username: ${{ secrets.GCP_USER }}
+          key: ${{ secrets.GCP_SSH_KEY }}
+          port: ${{ secrets.GCP_PORT || 22 }}
+          script_stop: true
+          script: |
+            set -e
+
+            APP_DIR="${{ secrets.GCP_APP_DIR }}"
+            REPO_URL="https://github.com/karajanofff/Qoshiqtop.git"
+
+            if [ -z "$APP_DIR" ]; then
+              APP_DIR="$HOME/qoshiqtop"
+            fi
+
+            if [ ! -d "$APP_DIR/.git" ]; then
+              mkdir -p "$APP_DIR"
+              git clone "$REPO_URL" "$APP_DIR"
+            fi
+
+            cd "$APP_DIR"
+            git fetch origin main
+            git reset --hard origin/main
+
+            if [ ! -f .env ]; then
+              echo "ERROR: .env file not found on server: $APP_DIR/.env"
+              echo "Create .env on the Google Cloud VM before deploying."
+              exit 1
+            fi
+
+            docker compose up -d --build
+            docker image prune -f
