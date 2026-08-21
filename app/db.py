@@ -1,7 +1,7 @@
 import asyncio
 import sqlite3
 from pathlib import Path
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 
 class Database:
@@ -195,3 +195,31 @@ class Database:
             "audio_searches": audio_searches,
             "success": success,
         }
+
+    async def export_searches(self, days: int = 7) -> list[dict[str, str | int | None]]:
+        return await asyncio.to_thread(self._export_searches_sync, days)
+
+    def _export_searches_sync(self, days: int) -> list[dict[str, str | int | None]]:
+        since = datetime.now(timezone.utc) - timedelta(days=days)
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT
+                    searches.id,
+                    searches.created_at,
+                    searches.query,
+                    searches.search_type,
+                    searches.success,
+                    users.user_id,
+                    users.username,
+                    users.full_name,
+                    users.phone_number
+                FROM searches
+                LEFT JOIN users ON users.user_id = searches.user_id
+                WHERE searches.created_at >= ?
+                ORDER BY searches.created_at DESC
+                """,
+                (since.isoformat(),),
+            ).fetchall()
+        return [dict(row) for row in rows]
+

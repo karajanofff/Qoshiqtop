@@ -1,14 +1,15 @@
 from __future__ import annotations
 
 from html import escape
-from io import BytesIO
+from io import BytesIO, StringIO
+import csv
 import logging
 
 import httpx
 from aiogram import Bot, F, Router
 from aiogram.enums import ChatAction
 from aiogram.filters import Command, CommandStart
-from aiogram.types import Message, ReplyKeyboardRemove
+from aiogram.types import BufferedInputFile, Message, ReplyKeyboardRemove
 
 from .config import Settings
 from .db import Database
@@ -47,7 +48,7 @@ async def _has_phone(message: Message, db: Database) -> bool:
 
     await message.answer(
         "Botdan foydalanish uchun avval telefon raqamingizni yuboring.\n\n"
-        "Quyidagi tugmani bosing, keyin qo‘shiq nomini yozishingiz yoki "
+        "Quyidagi tugmani bosing, keyin qo'shiq nomini yozishingiz yoki "
         "audio/voice yuborishingiz mumkin.",
         reply_markup=contact_keyboard(),
     )
@@ -59,19 +60,19 @@ def _admin_user_text(
     user: dict[str, str | int | None] | None,
 ) -> str:
     from_user = message.from_user
-    user_id = from_user.id if from_user else user.get("user_id") if user else "—"
-    full_name = from_user.full_name if from_user else user.get("full_name") if user else "—"
+    user_id = from_user.id if from_user else user.get("user_id") if user else "-"
+    full_name = from_user.full_name if from_user else user.get("full_name") if user else "-"
     username = from_user.username if from_user else user.get("username") if user else None
     phone_number = user.get("phone_number") if user else None
 
-    username_text = f"@{escape(username)}" if username else "—"
-    phone_text = escape(str(phone_number)) if phone_number else "—"
+    username_text = f"@{escape(username)}" if username else "-"
+    phone_text = escape(str(phone_number)) if phone_number else "-"
 
     return (
-        f"👤 Ism: <b>{escape(str(full_name))}</b>\n"
-        f"🆔 ID: <code>{escape(str(user_id))}</code>\n"
-        f"🔗 Username: {username_text}\n"
-        f"📱 Telefon: <code>{phone_text}</code>"
+        f"Ism: <b>{escape(str(full_name))}</b>\n"
+        f"ID: <code>{escape(str(user_id))}</code>\n"
+        f"Username: {username_text}\n"
+        f"Telefon: <code>{phone_text}</code>"
     )
 
 
@@ -90,11 +91,7 @@ async def _notify_admins(
     if message.from_user:
         user = await db.get_user(message.from_user.id)
 
-    text = (
-        f"📩 <b>{escape(title)}</b>\n\n"
-        f"{_admin_user_text(message, user)}\n\n"
-        f"{details}"
-    )
+    text = f"<b>{escape(title)}</b>\n\n{_admin_user_text(message, user)}\n\n{details}"
 
     for admin_id in settings.admin_ids:
         try:
@@ -114,35 +111,35 @@ async def start_handler(message: Message, db: Database) -> None:
 
     if has_phone:
         await message.answer(
-            "🎵 <b>Qo‘shiq Top Bot</b>\n\n"
-            "Telefon raqamingiz qabul qilingan. Endi qo‘shiq nomini yozing "
+            "<b>Qo'shiq Top Bot</b>\n\n"
+            "Telefon raqamingiz qabul qilingan. Endi qo'shiq nomini yozing "
             "yoki audio/voice yuboring.",
             reply_markup=ReplyKeyboardRemove(),
         )
         return
 
-    text = (
-        "🎵 <b>Qo‘shiq Top Bot</b>\n\n"
-        "Men sizga qo‘shiq topishga yordam beraman.\n\n"
+    await message.answer(
+        "<b>Qo'shiq Top Bot</b>\n\n"
+        "Men sizga qo'shiq topishga yordam beraman.\n\n"
         "Davom etish uchun avval telefon raqamingizni yuboring. "
-        "Bu botdan foydalanish uchun majburiy."
+        "Bu botdan foydalanish uchun majburiy.",
+        reply_markup=contact_keyboard(),
     )
-    await message.answer(text, reply_markup=contact_keyboard())
 
 
 @router.message(Command("help"))
 async def help_handler(message: Message, db: Database) -> None:
     await _track_user(message, db)
-    text = (
-        "ℹ️ <b>Qanday ishlaydi?</b>\n\n"
+    await message.answer(
+        "<b>Qanday ishlaydi?</b>\n\n"
         "1. Avval telefon raqamingizni tugma orqali yuborasiz.\n"
-        "2. Qo‘shiq nomi yoki ijrochini yozasiz.\n"
-        "3. Bot eng mos natijalarni ko‘rsatadi.\n"
+        "2. Qo'shiq nomi yoki ijrochini yozasiz.\n"
+        "3. Bot eng mos natijalarni ko'rsatadi.\n"
         "4. Apple Music, YouTube yoki Spotify orqali tinglash mumkin.\n\n"
         "Audio aniqlash uchun 10-30 soniyalik aniq musiqa parchasi "
-        "yaxshiroq natija beradi."
+        "yaxshiroq natija beradi.\n\n"
+        "Admin buyruqlari: /stats, /export_week"
     )
-    await message.answer(text)
 
 
 @router.message(Command("stats"))
@@ -156,7 +153,7 @@ async def stats_handler(
     if settings.admin_ids and (
         not message.from_user or message.from_user.id not in settings.admin_ids
     ):
-        await message.answer("⛔ Bu buyruq faqat administrator uchun.")
+        await message.answer("Bu buyruq faqat administrator uchun.")
         return
 
     stats = await db.get_stats()
@@ -165,14 +162,61 @@ async def stats_handler(
         rate = round(stats["success"] / stats["searches"] * 100)
 
     text = (
-        "📊 <b>Bot statistikasi</b>\n\n"
-        f"👥 Foydalanuvchilar: <b>{stats['users']}</b>\n"
-        f"🔎 Jami qidiruvlar: <b>{stats['searches']}</b>\n"
-        f"⌨️ Matn qidiruvlari: <b>{stats['text_searches']}</b>\n"
-        f"🎙 Audio qidiruvlari: <b>{stats['audio_searches']}</b>\n"
-        f"✅ Muvaffaqiyat: <b>{rate}%</b>"
+        "<b>Bot statistikasi</b>\n\n"
+        f"Foydalanuvchilar: <b>{stats['users']}</b>\n"
+        f"Jami qidiruvlar: <b>{stats['searches']}</b>\n"
+        f"Matn qidiruvlari: <b>{stats['text_searches']}</b>\n"
+        f"Audio qidiruvlari: <b>{stats['audio_searches']}</b>\n"
+        f"Muvaffaqiyat: <b>{rate}%</b>"
     )
     await message.answer(text)
+
+
+@router.message(Command("export_week"))
+async def export_week_handler(
+    message: Message,
+    db: Database,
+    settings: Settings,
+) -> None:
+    await _track_user(message, db)
+
+    if not settings.admin_ids:
+        await message.answer("ADMIN_IDS sozlanmagan. Avval .env ichida admin ID yozing.")
+        return
+
+    if not message.from_user or message.from_user.id not in settings.admin_ids:
+        await message.answer("Bu buyruq faqat administrator uchun.")
+        return
+
+    rows = await db.export_searches(days=7)
+    if not rows:
+        await message.answer("Oxirgi 7 kunda qidiruvlar topilmadi.")
+        return
+
+    output = StringIO()
+    writer = csv.DictWriter(
+        output,
+        fieldnames=[
+            "id",
+            "created_at",
+            "user_id",
+            "full_name",
+            "username",
+            "phone_number",
+            "search_type",
+            "query",
+            "success",
+        ],
+    )
+    writer.writeheader()
+    writer.writerows(rows)
+
+    data = output.getvalue().encode("utf-8-sig")
+    document = BufferedInputFile(data, filename="qoshiqtop_last_7_days.csv")
+    await message.answer_document(
+        document=document,
+        caption=f"Oxirgi 7 kunlik qidiruvlar: {len(rows)} ta yozuv.",
+    )
 
 
 @router.message(F.contact)
@@ -188,7 +232,7 @@ async def contact_handler(
     contact = message.contact
     if contact.user_id and contact.user_id != message.from_user.id:
         await message.answer(
-            "Iltimos, faqat o‘zingizning telefon raqamingizni yuboring.",
+            "Iltimos, faqat o'zingizning telefon raqamingizni yuboring.",
             reply_markup=contact_keyboard(),
         )
         return
@@ -201,8 +245,8 @@ async def contact_handler(
     )
 
     await message.answer(
-        "✅ Rahmat, telefon raqamingiz qabul qilindi.\n\n"
-        "Endi qo‘shiq nomini yozing yoki audio/voice yuboring.",
+        "Rahmat, telefon raqamingiz qabul qilindi.\n\n"
+        "Endi qo'shiq nomini yozing yoki audio/voice yuboring.",
         reply_markup=ReplyKeyboardRemove(),
     )
 
@@ -212,7 +256,7 @@ async def contact_handler(
         db=db,
         message=message,
         title="Yangi foydalanuvchi telefon raqam yubordi",
-        details=f"📱 Yuborilgan raqam: <code>{escape(contact.phone_number)}</code>",
+        details=f"Yuborilgan raqam: <code>{escape(contact.phone_number)}</code>",
     )
 
 
@@ -239,35 +283,28 @@ async def audio_handler(
     max_bytes = settings.max_audio_mb * 1024 * 1024
     if file_size > max_bytes:
         await message.answer(
-            f"⚠️ Audio juda katta. {settings.max_audio_mb} MB dan kichik "
-            "audio yuboring."
+            f"Audio juda katta. {settings.max_audio_mb} MB dan kichik audio yuboring."
         )
-        await db.log_search(
-            message.from_user.id,
-            None,
-            "audio",
-            False,
-        )
+        await db.log_search(message.from_user.id, None, "audio", False)
         await _notify_admins(
             bot,
             settings,
             db,
             message,
             "Audio qidiruv",
-            "🎙 Foydalanuvchi audio yubordi.\n"
-            f"❌ Holat: audio {settings.max_audio_mb} MB dan katta.",
+            f"Foydalanuvchi audio yubordi. Holat: audio {settings.max_audio_mb} MB dan katta.",
         )
         return
 
     if not settings.audd_api_token:
         await message.answer(
-            "⚙️ Audio aniqlash hozircha yoqilmagan.\n"
-            "Serverdagi .env fayliga <code>AUDD_API_TOKEN</code> qo‘shing."
+            "Audio aniqlash hozircha yoqilmagan.\n"
+            "Serverdagi .env fayliga <code>AUDD_API_TOKEN</code> qo'shing."
         )
         return
 
     await bot.send_chat_action(message.chat.id, ChatAction.TYPING)
-    status = await message.answer("🎧 Qo‘shiq aniqlanmoqda...")
+    status = await message.answer("Qo'shiq aniqlanmoqda...")
 
     buffer = BytesIO()
 
@@ -290,45 +327,30 @@ async def audio_handler(
         )
 
         success = song is not None
-        await db.log_search(
-            message.from_user.id,
-            None,
-            "audio",
-            success,
-        )
+        await db.log_search(message.from_user.id, None, "audio", success)
 
-        admin_details = "🎙 Foydalanuvchi audio/voice orqali qo‘shiq izladi.\n"
+        admin_details = "Foydalanuvchi audio/voice orqali qo'shiq izladi.\n"
         if song:
-            admin_details += (
-                "✅ Topildi: "
-                f"<b>{escape(song.artist)} - {escape(song.title)}</b>"
-            )
+            admin_details += f"Topildi: <b>{escape(song.artist)} - {escape(song.title)}</b>"
         else:
-            admin_details += "❌ Qo‘shiq aniqlanmadi."
-        await _notify_admins(
-            bot,
-            settings,
-            db,
-            message,
-            "Audio qidiruv",
-            admin_details,
-        )
+            admin_details += "Qo'shiq aniqlanmadi."
+        await _notify_admins(bot, settings, db, message, "Audio qidiruv", admin_details)
 
         if not song:
             await status.edit_text(
-                "😕 Qo‘shiqni aniqlay olmadim.\n"
+                "Qo'shiqni aniqlay olmadim.\n"
                 "Musiqa aniqroq eshitiladigan 10-30 soniyalik parcha yuboring."
             )
             return
 
-        album = escape(song.album or "—")
-        release = escape(song.release_date or "—")
+        album = escape(song.album or "-")
+        release = escape(song.release_date or "-")
         text = (
-            "✅ <b>Qo‘shiq topildi!</b>\n\n"
-            f"🎵 <b>{escape(song.title)}</b>\n"
-            f"👤 {escape(song.artist)}\n"
-            f"💿 Albom: {album}\n"
-            f"📅 Sana: {release}"
+            "<b>Qo'shiq topildi!</b>\n\n"
+            f"<b>{escape(song.title)}</b>\n"
+            f"Ijrochi: {escape(song.artist)}\n"
+            f"Albom: {album}\n"
+            f"Sana: {release}"
         )
 
         await status.delete()
@@ -344,48 +366,35 @@ async def audio_handler(
             except Exception:
                 logger.exception("Artwork yuborilmadi, matn bilan davom etiladi")
 
-        await message.answer(
-            text,
-            reply_markup=recognized_links_keyboard(song),
-        )
+        await message.answer(text, reply_markup=recognized_links_keyboard(song))
 
     except httpx.HTTPStatusError as exc:
         logger.exception("AudD HTTP error")
-        await db.log_search(
-            message.from_user.id,
-            None,
-            "audio",
-            False,
-        )
+        await db.log_search(message.from_user.id, None, "audio", False)
         await _notify_admins(
             bot,
             settings,
             db,
             message,
             "Audio qidiruv",
-            f"❌ Audio aniqlash xizmatida xato: HTTP {exc.response.status_code}",
+            f"Audio aniqlash xizmatida xato: HTTP {exc.response.status_code}",
         )
         await status.edit_text(
-            f"❌ Audio aniqlash xizmatida xato: HTTP {exc.response.status_code}"
+            f"Audio aniqlash xizmatida xato: HTTP {exc.response.status_code}"
         )
     except Exception as exc:
         logger.exception("Audio recognition error")
-        await db.log_search(
-            message.from_user.id,
-            None,
-            "audio",
-            False,
-        )
+        await db.log_search(message.from_user.id, None, "audio", False)
         await _notify_admins(
             bot,
             settings,
             db,
             message,
             "Audio qidiruv",
-            f"❌ Audio aniqlashda xato yuz berdi: <code>{escape(str(exc))}</code>",
+            f"Audio aniqlashda xato yuz berdi: <code>{escape(str(exc))}</code>",
         )
         await status.edit_text(
-            "❌ Audio aniqlashda xato yuz berdi.\n"
+            "Audio aniqlashda xato yuz berdi.\n"
             f"<code>{escape(str(exc))}</code>"
         )
 
@@ -411,48 +420,40 @@ async def text_search_handler(
         return
 
     await bot.send_chat_action(message.chat.id, ChatAction.TYPING)
-    status = await message.answer("🔎 Qidirilmoqda...")
+    status = await message.answer("Qidirilmoqda...")
 
     try:
         songs = await music_search.search(query, limit=5)
 
-        await db.log_search(
-            message.from_user.id,
-            query,
-            "text",
-            bool(songs),
-        )
+        await db.log_search(message.from_user.id, query, "text", bool(songs))
         await _notify_admins(
             bot,
             settings,
             db,
             message,
             "Matn qidiruv",
-            f"🔎 Izlangan matn: <b>{escape(query)}</b>\n"
-            f"{'✅' if songs else '❌'} Natija: {len(songs)} ta",
+            f"Izlangan matn: <b>{escape(query)}</b>\nNatija: {len(songs)} ta",
         )
 
         if not songs:
             await status.edit_text(
-                "😕 Hech narsa topilmadi.\n"
-                "Qo‘shiq yoki ijrochi nomini boshqacha yozib ko‘ring."
+                "Hech narsa topilmadi.\n"
+                "Qo'shiq yoki ijrochi nomini boshqacha yozib ko'ring."
             )
             return
 
         await status.delete()
 
         await message.answer(
-            f"🔎 <b>“{escape(query)}”</b> bo‘yicha "
-            f"<b>{len(songs)}</b> ta natija topildi:"
+            f"<b>{escape(query)}</b> bo'yicha <b>{len(songs)}</b> ta natija topildi:"
         )
 
         for index, song in enumerate(songs, start=1):
-            album = escape(song.album or "—")
+            album = escape(song.album or "-")
             text = (
-                f"<b>{index}. {escape(song.artist)} - "
-                f"{escape(song.title)}</b>\n"
-                f"💿 {album}\n"
-                f"📅 {escape(song.year)}   ⏱ {escape(song.duration_text)}"
+                f"<b>{index}. {escape(song.artist)} - {escape(song.title)}</b>\n"
+                f"Albom: {album}\n"
+                f"Yil: {escape(song.year)}   Davomiyligi: {escape(song.duration_text)}"
             )
 
             if index == 1 and song.artwork_url:
@@ -464,57 +465,36 @@ async def text_search_handler(
                     )
                     continue
                 except Exception:
-                    logger.exception(
-                        "Artwork yuborilmadi, matn bilan davom etiladi"
-                    )
+                    logger.exception("Artwork yuborilmadi, matn bilan davom etiladi")
 
-            await message.answer(
-                text,
-                reply_markup=song_links_keyboard(song),
-            )
+            await message.answer(text, reply_markup=song_links_keyboard(song))
 
     except httpx.HTTPError:
         logger.exception("Music search HTTP error")
-        await db.log_search(
-            message.from_user.id,
-            query,
-            "text",
-            False,
-        )
+        await db.log_search(message.from_user.id, query, "text", False)
         await _notify_admins(
             bot,
             settings,
             db,
             message,
             "Matn qidiruv",
-            f"🔎 Izlangan matn: <b>{escape(query)}</b>\n"
-            "❌ Qidiruv xizmatiga ulanishda xato yuz berdi.",
+            f"Izlangan matn: <b>{escape(query)}</b>\nQidiruv xizmatiga ulanishda xato yuz berdi.",
         )
         await status.edit_text(
-            "❌ Qidiruv xizmatiga ulanishda xato yuz berdi. "
-            "Keyinroq yana urinib ko‘ring."
+            "Qidiruv xizmatiga ulanishda xato yuz berdi. Keyinroq yana urinib ko'ring."
         )
     except Exception as exc:
         logger.exception("Music search error")
-        await db.log_search(
-            message.from_user.id,
-            query,
-            "text",
-            False,
-        )
+        await db.log_search(message.from_user.id, query, "text", False)
         await _notify_admins(
             bot,
             settings,
             db,
             message,
             "Matn qidiruv",
-            f"🔎 Izlangan matn: <b>{escape(query)}</b>\n"
-            f"❌ Xatolik: <code>{escape(str(exc))}</code>",
+            f"Izlangan matn: <b>{escape(query)}</b>\nXatolik: <code>{escape(str(exc))}</code>",
         )
-        await status.edit_text(
-            "❌ Xatolik yuz berdi.\n"
-            f"<code>{escape(str(exc))}</code>"
-        )
+        await status.edit_text("Xatolik yuz berdi.\n" f"<code>{escape(str(exc))}</code>")
 
 
 @router.message()
@@ -522,4 +502,4 @@ async def fallback_handler(message: Message, db: Database) -> None:
     await _track_user(message, db)
     if not await _has_phone(message, db):
         return
-    await message.answer("🎵 Qo‘shiq nomini yozing yoki audio/voice yuboring.")
+    await message.answer("Qo'shiq nomini yozing yoki audio/voice yuboring.")
